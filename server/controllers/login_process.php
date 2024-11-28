@@ -1,51 +1,82 @@
 <?php
 session_start();
 
-// Database connection
-$servername = "localhost";
-$username = "root";
-$password = "";
-$dbname = "clinica";
-$port = 3307;
-$conn = new mysqli($servername, $username, $password, $dbname, $port);
+require_once __DIR__ . '/../database/conection.php';
 
-if ($conn->connect_error) {
-    die("Connection failed: " . $conn->connect_error);
+$emailIngresado = trim($_POST['email'] ?? '');
+$passwordIngresada = $_POST['password'] ?? '';
+$rolInput = trim($_POST['role'] ?? '');
+
+$allowedRoles = [
+    'patient'  => 'patients',
+    'paciente' => 'patients',
+    'patients' => 'patients',
+    'doctor'   => 'doctors',
+    'medico'   => 'doctors',
+    'doctors'  => 'doctors',
+    'admin'    => 'admins'
+];
+
+if (empty($emailIngresado) || empty($passwordIngresada) || empty($rolInput) || !isset($allowedRoles[$rolInput])) {
+    $_SESSION['error'] = "Por favor, complete todos los campos y seleccione un rol válido.";
+    header("Location: ../../client/views/login.php");
+    exit();
 }
 
-// Get form data
-$user = $_POST['email'];
-$password = $_POST['password'];
-$rol = $_POST['role'];
+$tabla = $allowedRoles[$rolInput];
 
-
-// Check if user exists
-$emailIngresado = $_POST['email'];
-$passwordIngresada = $_POST['password'];
-
-$sql = "SELECT password FROM $rol WHERE email = ?";
-$stmt = $conn->prepare($sql);
-$stmt->bind_param("s", $emailIngresado); // Asociar el correo al parámetro
-$stmt->execute();
-$stmt->bind_result($passwordHash); // Almacenar el resultado (el hash)
-$stmt->fetch();
-$stmt->close();
-
-// Verificar si se encontró el usuario
-if ($passwordHash) {
-    // Validar la contraseña ingresada contra el hash
-    if (password_verify($passwordIngresada, $passwordHash)) {
-        header("Location: ../client/views/profile_$role.php");
-        
-        // echo "\n Bienvenido $user";
-        // Aquí puedes iniciar sesión y redirigir al usuario
+try {
+    if ($tabla === 'admins') {
+        $sql = "SELECT admin_id AS id, first_name, last_name, email, password, 'admin' AS photo FROM admins WHERE email = ? LIMIT 1";
     } else {
-        echo "Contraseña incorrecta";
+        $sql = "SELECT id, first_name, last_name, email, password, photo FROM $tabla WHERE email = ? LIMIT 1";
     }
-} else {
-    echo "Usuario no encontrado";
-}
-// Cerrar la conexión
-$conn->close();
 
-?>
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) {
+        throw new Exception("Error al preparar la consulta.");
+    }
+
+    $stmt->bind_param("s", $emailIngresado);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    $user = $result->fetch_assoc();
+    $stmt->close();
+
+    if ($user && password_verify($passwordIngresada, $user['password'])) {
+        $_SESSION['id'] = $user['id'];
+        $_SESSION['nombre'] = $user['first_name'];
+        $_SESSION['apellido'] = $user['last_name'];
+        $_SESSION['email'] = $user['email'];
+        $_SESSION['role'] = $tabla;
+        $_SESSION['foto'] = $user['photo'] ?? '';
+
+        switch ($tabla) {
+            case 'admins':
+                header("Location: ../../client/views/admin/dashboard.php");
+                break;
+            case 'doctors':
+                header("Location: ../../client/views/doctor/dashboard.php");
+                break;
+            case 'patients':
+                header("Location: ../../client/views/patient/dashboard.php");
+                break;
+            default:
+                header("Location: ../../client/views/login.php");
+                break;
+        }
+        exit();
+    } else {
+        $_SESSION['error'] = "Credenciales incorrectas o usuario no registrado.";
+        header("Location: ../../client/views/login.php");
+        exit();
+    }
+} catch (Exception $e) {
+    $_SESSION['error'] = "Error al iniciar sesión. Inténtelo más tarde.";
+    header("Location: ../../client/views/login.php");
+    exit();
+} finally {
+    if (isset($conn) && $conn instanceof mysqli) {
+        $conn->close();
+    }
+}
